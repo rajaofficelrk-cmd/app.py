@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMS → Desktop Live</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; background:#0f172a; color:#e2e8f0;
+           margin:0; padding:24px; display:flex; flex-direction:column; align-items:center; }
+    .box { background:#1e293b; padding:22px; border-radius:14px; width:100%; max-width:420px;
+           box-shadow:0 8px 30px rgba(0,0,0,.5); text-align:center; }
+    input { width:100%; padding:11px; font-size:16px; border-radius:9px;
+            border:1px solid #334155; background:#0f172a; color:#fff; margin-bottom:12px; }
+    button { width:100%; padding:11px; font-size:16px; border:none;
+             border-radius:9px; background:#3b82f6; color:#fff; cursor:pointer; font-weight:600; }
+    button:hover { background:#2563eb; }
+    #msg { margin-top:10px; font-size:14px; color:#38bdf8; min-height:20px; }
+
+    .dash { width:100%; max-width:820px; margin-top:28px; }
+    .dash-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+    .dash-head h3 { margin:0; font-size:17px; color:#38bdf8; }
+    .live-dot { display:inline-block; width:9px; height:9px; background:#22c55e;
+                border-radius:50%; margin-right:6px; animation:pulse 1.5s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.3;} }
+    .clear-btn { background:#ef4444; border:none; color:#fff; padding:7px 14px;
+                 border-radius:7px; cursor:pointer; font-size:13px; }
+    .clear-btn:hover { background:#b91c1c; }
+
+    .feed { background:#1e293b; border-radius:14px; padding:14px;
+            max-height:520px; overflow-y:auto; }
+    .empty { color:#64748b; text-align:center; padding:28px; font-size:14px; }
+    .card { background:#334155; border-left:4px solid #3b82f6;
+            padding:12px 15px; border-radius:9px; margin-bottom:10px;
+            animation:fadeIn .3s ease; }
+    .card.new { border-left-color:#22c55e; box-shadow:0 0 14px rgba(34,197,94,.45); }
+    .card .top { display:flex; justify-content:space-between; align-items:center;
+                 font-size:12px; color:#94a3b8; margin-bottom:7px; gap:8px; flex-wrap:wrap; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:20px;
+             font-size:11px; font-weight:600; margin-right:5px; }
+    .badge.sms { background:#1d4ed8; color:#fff; }
+    .badge.notif { background:#7c3aed; color:#fff; }
+    .badge.wa { background:#16a34a; color:#fff; }
+    .card .body { font-size:14px; color:#e2e8f0; white-space:pre-wrap;
+                  word-break:break-word; line-height:1.45; }
+    .otp-badge { display:inline-block; background:#16a34a; color:#fff;
+                 padding:4px 12px; border-radius:20px; font-weight:700;
+                 font-size:13px; margin-top:8px; }
+    .copy-btn { margin-left:8px; background:#0f172a; border:1px solid #475569;
+                color:#94a3b8; border-radius:6px; padding:3px 8px; font-size:11px; cursor:pointer; }
+    @keyframes fadeIn { from{opacity:0; transform:translateY(-6px);}
+                        to{opacity:1; transform:translateY(0);} }
+  </style>
+</head>
+<body>
+
+  <div class="box">
+    <h2>📲 नंबर सेट करें</h2>
+    <p style="font-size:13px;color:#94a3b8;">जिस नंबर का OTP/SMS/WhatsApp यहाँ दिखाना है</p>
+    <input id="num" type="text" placeholder="जैसे 10086" value="{{ target }}">
+    <button onclick="save()">सेव करें</button>
+    <div id="msg"></div>
+  </div>
+
+  <div class="dash">
+    <div class="dash-head">
+      <h3><span class="live-dot"></span>लाइव डैशबोर्ड</h3>
+      <button class="clear-btn" onclick="clearFeed()">🗑 क्लियर</button>
+    </div>
+    <div class="feed" id="feed">
+      <div class="empty">अभी कोई नोटिफिकेशन नहीं आया...</div>
+    </div>
+  </div>
+
+  <script>
+    let lastCount = 0;
+
+    async function save() {
+      const number = document.getElementById('num').value.trim();
+      const res = await fetch('/set_number', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ number })
+      });
+      const data = await res.json();
+      document.getElementById('msg').textContent = "✅ सेव हो गया: " + data.target;
+    }
+
+    function badge(m) {
+      if (m.app_name && m.app_name.toLowerCase().includes('whatsapp'))
+        return '<span class="badge wa">WhatsApp</span>';
+      if (m.source === 'notification')
+        return '<span class="badge notif">नोटिफिकेशन</span>';
+      return '<span class="badge sms">SMS</span>';
+    }
+
+    function renderFeed(messages) {
+      const feed = document.getElementById('feed');
+      if (messages.length === 0) {
+        feed.innerHTML = '<div class="empty">अभी कोई नोटिफिकेशन नहीं आया...</div>';
+        return;
+      }
+      feed.innerHTML = messages.map(m => {
+        const isNew = m._new ? 'new' : '';
+        const otpPart = m.otp
+          ? `<div class="otp-badge">🔑 OTP: ${m.otp}
+               <button class="copy-btn" onclick="copyOtp('${m.otp}')">कॉपी</button></div>`
+          : '';
+        return `
+          <div class="card ${isNew}">
+            <div class="top">
+              <span>${badge(m)} 📞 ${escapeHtml(m.sender || '')}</span>
+              <span>🕒 ${escapeHtml(m.received_at || '')}</span>
+            </div>
+            <div class="body">${escapeHtml(m.body || '')}</div>
+            ${otpPart}
+          </div>`;
+      }).join('');
+    }
+
+    function copyOtp(otp) {
+      navigator.clipboard.writeText(otp);
+      alert('OTP कॉपी हो गया: ' + otp);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+      }[c]));
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch('/messages');
+        const msgs = await res.json();
+        if (msgs.length > lastCount) {
+          for (let i = lastCount; i < msgs.length; i++) msgs[i]._new = true;
+          lastCount = msgs.length;
+          setTimeout(() => {
+            document.querySelectorAll('.card.new').forEach(el => el.classList.remove('new'));
+          }, 3500);
+        }
+        renderFeed(msgs);
+      } catch (e) { /* अगले पोल में ठीक हो जाएगा */ }
+    }
+
+    async function clearFeed() {
+      await fetch('/clear', { method: 'POST' });
+      lastCount = 0;
+      poll();
+    }
+
+    setInterval(poll, 2000);
+    poll();
+  </script>
+</body>
+</html>
